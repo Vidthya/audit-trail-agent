@@ -12,6 +12,9 @@ import json
 import os
 import random
 import re
+import time
+import urllib.error
+import urllib.request
 
 
 # ======================================================================
@@ -224,6 +227,14 @@ class AnthropicLLM:
             system=system, messages=[{"role": "user", "content": user}])
         return message.content[0].text
 
+# Windows (Command Prompt)
+set MISTRAL_API_KEY=your-key-here
+# Mac/Linux/WSL
+export MISTRAL_API_KEY=your-key-here
+
+pytest                                                        # existing tests should still pass
+python -m audit_agent.run --n 20 --extractor rules mistral    # small trial first
+python -m audit_agent.run --n 200 --extractor rules mistral   # full comparison
 
 # ======================================================================
 # extract
@@ -610,6 +621,8 @@ def build_extractor(kind):
         return LLMExtractor(FakeLLM())
     if kind == "anthropic":
         return LLMExtractor(AnthropicLLM())
+    if kind == "mistral":
+        return LLMExtractor(MistralLLM())
     raise ValueError(f"unknown extractor: {kind}")
 
 
