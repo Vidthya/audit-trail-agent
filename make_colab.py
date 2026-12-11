@@ -16,13 +16,16 @@ import json
 import os
 import random
 import re
+import time
+import urllib.error
+import urllib.request
 '''
 parts = [HEADER]
 for name in ORDER:
     src = open(f"audit_agent/{name}.py").read()
     lines = []
     for line in src.splitlines():
-        if re.match(r"(from \.\w+ import|import (argparse|datetime|hashlib|json|os|random|re)$)", line):
+        if re.match(r"(from \.\w+ import|import (argparse|datetime|hashlib|json|os|random|re|time)$|import urllib\.(error|request)$)", line):
             continue
         lines.append(line)
     body = "\n".join(lines).strip()
@@ -40,6 +43,10 @@ def build_extractor(kind):
         return LLMExtractor(FakeLLM())
     if kind == "anthropic":
         return LLMExtractor(AnthropicLLM())
+    if kind == "mistral":
+        return LLMExtractor(MistralLLM())
+    if kind == "ollama":
+        return LLMExtractor(OllamaLLM())
     raise ValueError(f"unknown extractor: {kind}")
 
 
@@ -49,7 +56,7 @@ def run_all(n=200, kinds=("rules", "fake"), out="outputs"):
     print(format_report(rows))
     if "fake" in kinds:
         print("\\nNote: 'fake-llm' is a test stand-in, not a language model. "
-              "Only 'anthropic' results say anything about a real model.")
+              "Only 'anthropic' and 'mistral' results say anything about a real model.")
     os.makedirs(out, exist_ok=True)
     trail, queue = EvidenceTrail(), ReviewQueue(["Auditor A", "Auditor B"])
     run_pipeline(documents, bank_lines, build_extractor(kinds[0]), trail, queue)

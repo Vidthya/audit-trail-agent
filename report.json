@@ -1,0 +1,36 @@
+[
+  {
+    "extractor": "ollama:mistral [prompt v2]",
+    "documents": 200,
+    "field_accuracy": {
+      "supplier": 1.0,
+      "invoice_number": 1.0,
+      "invoice_date": 1.0,
+      "total": 1.0
+    },
+    "all_fields_correct": 1.0,
+    "sent_to_review": 39,
+    "exception_precision": 1.0,
+    "exception_recall": 1.0,
+    "exact_status": 1.0,
+    "trail_entries": 439,
+    "trail_intact": true
+  },
+  {
+    "extractor": "rules-baseline",
+    "documents": 200,
+    "field_accuracy": {
+      "supplier": 1.0,
+      "invoice_number": 0.885,
+      "invoice_date": 0.885,
+      "total": 0.885
+    },
+    "all_fields_correct": 0.885,
+    "sent_to_review": 59,
+    "exception_precision": 0.6610169491525424,
+    "exception_recall": 1.0,
+    "exact_status": 0.885,
+    "trail_entries": 436,
+    "trail_intact": true
+  }
+]

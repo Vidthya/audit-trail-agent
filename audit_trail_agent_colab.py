@@ -227,6 +227,7 @@ class AnthropicLLM:
             system=system, messages=[{"role": "user", "content": user}])
         return message.content[0].text
 
+
 class MistralLLM:
     """Real model through the Mistral API, using only the standard library.
 
@@ -277,6 +278,45 @@ class MistralLLM:
                     raise
             time.sleep(2 ** attempt)
 
+
+class OllamaLLM:
+    """A model running on your own computer through Ollama (free, no API key).
+
+    Install Ollama, then `ollama pull mistral` (an open-weight Mistral model).
+    Set OLLAMA_MODEL to use a different model and OLLAMA_HOST if Ollama is not at
+    http://localhost:11434. Local models on a CPU are slow: try --n 20 first.
+
+    Note: written to Ollama's documented /api/chat endpoint but not run against a
+    real Ollama install while building this project."""
+
+    def __init__(self, model=None, host=None, timeout=600):
+        self.model = model or os.environ.get("OLLAMA_MODEL", "mistral")
+        self.host = (host or os.environ.get("OLLAMA_HOST", "http://localhost:11434")).rstrip("/")
+        self.name = f"ollama:{self.model}"
+        self.version = "local"
+        self.timeout = timeout
+
+    def _post(self, payload):
+        request = urllib.request.Request(
+            f"{self.host}/api/chat", data=json.dumps(payload).encode(), method="POST",
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode())
+
+    def complete(self, system, user):
+        payload = {"model": self.model, "stream": False, "format": "json",
+                   "options": {"temperature": 0},
+                   "messages": [{"role": "system", "content": system},
+                                {"role": "user", "content": user}]}
+        try:
+            body = self._post(payload)
+        except urllib.error.URLError as error:
+            raise RuntimeError(
+                f"Could not reach Ollama at {self.host}. Is it running, and have you run "
+                f"`ollama pull {self.model}`? ({error})") from error
+        return body["message"]["content"]
+
+
 # ======================================================================
 # extract
 # ======================================================================
@@ -299,6 +339,30 @@ SYSTEM_PROMPT = (
     "Never guess."
 )
 PROMPT_HASH = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:12]
+
+# Version 2 was written after the first real-model run showed a small model returning
+# empty or reworded quotes (see README). Report results for each prompt version separately.
+SYSTEM_PROMPT_V2 = (
+    "You extract fields from one supplier invoice. Reply with JSON only, in this shape:\n"
+    '{"supplier": {"value": "...", "quote": "..."}, "invoice_number": {"value": "...", "quote": "..."}, '
+    '"invoice_date": {"value": "...", "quote": "..."}, "total": {"value": 0.00, "quote": "..."}}\n'
+    "Rules:\n"
+    "- value is the field's value. quote is the shortest piece of the document that contains the value, "
+    "copied character for character from ONE line, including any label before the value "
+    "(for example 'Invoice No: INV-2023-0042' or 'Total: GBP 310.00').\n"
+    "- Never change capital letters, never add words, never leave a quote empty.\n"
+    "- For supplier, the quote is the supplier's name exactly as written, with nothing else.\n"
+    "- total is the final amount payable, as a number. invoice_date is in the document's own format.\n"
+    "- If a field is not in the document, leave it out. Never guess.\n"
+    "Example (a different invoice):\n"
+    "Bluebell Printing Ltd\nInvoice No: INV-2023-0042\nDate: 5 May 2023\nTotal: GBP 310.00\n"
+    "Answer:\n"
+    '{"supplier": {"value": "Bluebell Printing Ltd", "quote": "Bluebell Printing Ltd"}, '
+    '"invoice_number": {"value": "INV-2023-0042", "quote": "Invoice No: INV-2023-0042"}, '
+    '"invoice_date": {"value": "5 May 2023", "quote": "Date: 5 May 2023"}, '
+    '"total": {"value": 310.00, "quote": "Total: GBP 310.00"}}'
+)
+PROMPTS = {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2}
 
 
 def squash(text):
@@ -370,13 +434,17 @@ class RulesExtractor:
 
 
 class LLMExtractor:
-    def __init__(self, llm):
+    def __init__(self, llm, prompt_version="v1"):
         self.llm = llm
-        self.name = getattr(llm, "name", "llm")
+        self.prompt_version = prompt_version
+        self.prompt = PROMPTS[prompt_version]
+        self.prompt_hash = hashlib.sha256(self.prompt.encode()).hexdigest()[:12]
+        name = getattr(llm, "name", "llm")
+        self.name = name if prompt_version == "v1" else f"{name} [prompt {prompt_version}]"
         self.version = getattr(llm, "version", "")
 
     def raw(self, text):
-        reply = self.llm.complete(SYSTEM_PROMPT, f"<document>\n{text}\n</document>")
+        reply = self.llm.complete(self.prompt, f"<document>\n{text}\n</document>")
         start, end = reply.find("{"), reply.rfind("}")
         if start == -1 or end == -1:
             return {}
@@ -564,7 +632,7 @@ class ReviewQueue:
 
 def run_pipeline(documents, bank_lines, extractor, trail, queue):
     """Process every document. Returns a list of one result dict per document."""
-    model_id = f"{extractor.name}:{extractor.version}:prompt-{PROMPT_HASH}"
+    model_id = f"{extractor.name}:{extractor.version}:prompt-{getattr(extractor, 'prompt_hash', PROMPT_HASH)}"
     results = []
 
     for doc in documents:
@@ -664,6 +732,8 @@ def build_extractor(kind):
         return LLMExtractor(AnthropicLLM())
     if kind == "mistral":
         return LLMExtractor(MistralLLM())
+    if kind == "ollama":
+        return LLMExtractor(OllamaLLM())
     raise ValueError(f"unknown extractor: {kind}")
 
 
@@ -673,7 +743,7 @@ def run_all(n=200, kinds=("rules", "fake"), out="outputs"):
     print(format_report(rows))
     if "fake" in kinds:
         print("\nNote: 'fake-llm' is a test stand-in, not a language model. "
-              "Only 'anthropic' results say anything about a real model.")
+              "Only 'anthropic' and 'mistral' results say anything about a real model.")
     os.makedirs(out, exist_ok=True)
     trail, queue = EvidenceTrail(), ReviewQueue(["Auditor A", "Auditor B"])
     run_pipeline(documents, bank_lines, build_extractor(kinds[0]), trail, queue)
