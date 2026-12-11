@@ -227,14 +227,55 @@ class AnthropicLLM:
             system=system, messages=[{"role": "user", "content": user}])
         return message.content[0].text
 
-# Windows (Command Prompt)
-set MISTRAL_API_KEY=your-key-here
-# Mac/Linux/WSL
-export MISTRAL_API_KEY=your-key-here
+class MistralLLM:
+    """Real model through the Mistral API, using only the standard library.
 
-pytest                                                        # existing tests should still pass
-python -m audit_agent.run --n 20 --extractor rules mistral    # small trial first
-python -m audit_agent.run --n 200 --extractor rules mistral   # full comparison
+    Needs a MISTRAL_API_KEY environment variable. Set MISTRAL_MODEL to choose a
+    model (default: mistral-small-latest). It asks for JSON mode, retries rate
+    limits and server errors a few times, and reports the model name in the
+    evidence trail like the other models do.
+
+    Note: written to Mistral's public chat-completions documentation but not run
+    against the live service while building this project, so try a small sample
+    first (python -m audit_agent.run --n 20 --extractor mistral)."""
+
+    URL = "https://api.mistral.ai/v1/chat/completions"
+
+    def __init__(self, model=None, api_key=None, retries=4, timeout=60):
+        self.api_key = api_key or os.environ.get("MISTRAL_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("Set the MISTRAL_API_KEY environment variable first.")
+        self.model = model or os.environ.get("MISTRAL_MODEL", "mistral-small-latest")
+        self.name = self.model
+        self.version = "api"
+        self.retries = retries
+        self.timeout = timeout
+
+    def _post(self, payload):
+        request = urllib.request.Request(
+            self.URL, data=json.dumps(payload).encode(), method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "Authorization": f"Bearer {self.api_key}"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode())
+
+    def complete(self, system, user):
+        payload = {"model": self.model, "temperature": 0, "max_tokens": 600,
+                   "response_format": {"type": "json_object"},
+                   "messages": [{"role": "system", "content": system},
+                                {"role": "user", "content": user}]}
+        for attempt in range(self.retries + 1):
+            try:
+                body = self._post(payload)
+                return body["choices"][0]["message"]["content"]
+            except urllib.error.HTTPError as error:
+                retryable = error.code == 429 or error.code >= 500
+                if not retryable or attempt == self.retries:
+                    raise
+            except urllib.error.URLError:
+                if attempt == self.retries:
+                    raise
+            time.sleep(2 ** attempt)
 
 # ======================================================================
 # extract
