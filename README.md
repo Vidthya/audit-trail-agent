@@ -1,6 +1,6 @@
 # audit-trail-agent
 
-![tests] (https://github.com/Vidthya/audit-trail-agent/actions/workflows/tests.yml/badge.svg)
+(https://github.com/Vidthya/audit-trail-agent/actions/workflows/tests.yml/badge.svg)
 
 A small, honest demonstration of an **agentic document workflow with a control and evidence layer**: read invoices, check them against bank lines, send anything doubtful to a named human, and keep a tamper-evident record of every step.
 
